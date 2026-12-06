@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Balatro RL Agent — From Rust Simulator to Live Game</title>
+<meta name="description" content="How I built a seed-faithful Balatro simulator in Rust, trained a compact transformer with PPO for 4 billion environment steps, and verified a 71.0% win-rate policy in the real game."/>
+</head>
+<body>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0a0a0a;
+    --text: #ededed;
+    --body: #d4d4d4;
+    --muted: #a1a1a1;
+    --faint: #737373;
+    --border: #262626;
+    --panel: #111111;
+    --underline: rgba(255, 255, 255, 0.3);
+  }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    background: var(--bg);
+    color: var(--body);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    font-size: 0.9375rem;
+    line-height: 1.7;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--text); text-decoration: underline; text-decoration-color: var(--underline); text-underline-offset: 3px; transition: text-decoration-color 0.15s; }
+  a:hover { text-decoration-color: var(--text); }
+  a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; border-radius: 2px; }
+
+  .wrap {
+    max-width: 42rem;
+    margin: 0 auto;
+    padding: 0 1.5rem;
+  }
+
+  /* ── HEADER ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2rem 0 1rem;
+  }
+  header .name {
+    font-size: 0.9375rem;
+    font-weight: 700;
+    color: var(--text);
+    text-decoration: none;
+  }
+  header nav { display: flex; gap: 1.25rem; }
+  header nav a {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    text-decoration: none;
+  }
+  header nav a:hover { color: var(--text); }
+
+  /* ── SECTIONS ── */
+  section { margin: 3.5rem 0; }
+
+  h1, h2 {
+    color: var(--text);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  h1 { font-size: 1.5rem; margin-bottom: 0.4rem; }
+  h2 { font-size: 1.25rem; margin: 2.5rem 0 1.25rem; }
+
+  p { margin-bottom: 1.1rem; }
+  strong { color: var(--text); font-weight: 600; }
+
+  .meta {
+    display: block;
+    font-size: 0.8125rem;
+    color: var(--faint);
+    margin-bottom: 0.15rem;
+  }
+
+  .tags {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--faint);
+    letter-spacing: 0.02em;
+    margin-top: 0.35rem;
+  }
+
+  /* Dash lists (rauchg style) */
+  ul.dash { list-style: none; }
+  ul.dash li {
+    position: relative;
+    padding-left: 1.4rem;
+    margin-bottom: 1rem;
+  }
+  ul.dash li::before {
+    content: "–";
+    position: absolute;
+    left: 0;
+    color: var(--faint);
+  }
+  ul.dash li strong { color: var(--text); font-weight: 600; }
+
+  /* Title block */
+  .titleblock { margin-top: 3.5rem; }
+  .titleblock .standfirst { color: var(--muted); margin-top: 0.75rem; }
+
+  /* Code + equation blocks */
+  code {
+    font-family: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85em;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.1em 0.35em;
+    color: var(--text);
+  }
+  .block {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1.1rem 1.25rem;
+    margin: 1.5rem 0;
+  }
+  .block .eq {
+    font-family: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85rem;
+    color: var(--text);
+    text-align: center;
+    padding: 0.2rem 0 0.9rem;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .block p { font-size: 0.875rem; color: var(--muted); margin: 0; }
+  .block code { background: #171717; }
+
+  /* Figures */
+  figure { margin: 1.75rem 0; }
+  .figpanel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1.1rem 1.25rem 1rem;
+  }
+  .figpanel.img { padding: 0; overflow: hidden; }
+  .figpanel.img img,
+  .figpanel.img video { display: block; width: 100%; height: auto; background: #000; }
+  .fig-t { font-size: 0.875rem; font-weight: 600; color: var(--text); }
+  .fig-s { font-size: 0.75rem; color: var(--faint); margin-bottom: 1rem; }
+  figcaption { font-size: 0.8125rem; color: var(--faint); margin-top: 0.75rem; line-height: 1.6; }
+
+  .plot { position: relative; width: 100%; }
+  .plot svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .gridline { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 4; }
+  .axl { stroke: var(--border); stroke-width: 1; }
+  .axt { font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 9.5px; fill: var(--faint); font-variant-numeric: tabular-nums; }
+  .annb { font-family: 'Inter', -apple-system, sans-serif; font-size: 10.5px; fill: var(--text); font-weight: 600; }
+  .tip { position: absolute; pointer-events: none; opacity: 0; transform: translate(-50%, -118%); background: var(--text); color: var(--bg); padding: 0.35rem 0.5rem; border-radius: 4px; font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 0.66rem; line-height: 1.4; white-space: nowrap; transition: opacity 0.1s; z-index: 5; }
+  .tip.on { opacity: 1; }
+
+  /* Table */
+  .tbl-wrap { overflow-x: auto; margin: 1.5rem 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
+  th { font-size: 0.75rem; color: var(--faint); font-weight: 500; text-align: left; padding: 0.5rem 1rem 0.5rem 0; border-bottom: 1px solid var(--border); }
+  td { padding: 0.55rem 1rem 0.55rem 0; border-bottom: 1px solid var(--border); color: var(--muted); font-variant-numeric: tabular-nums; }
+  td strong { color: var(--text); }
+
+  /* Footer */
+  footer {
+    border-top: 1px solid var(--border);
+    margin-top: 4rem;
+    padding: 1.5rem 0 3rem;
+    font-size: 0.8125rem;
+    color: var(--faint);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 1.5rem;
+    justify-content: space-between;
+  }
+  footer a { color: var(--faint); }
+
+  @media (max-width: 560px) {
+    header nav { gap: 0.9rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+
+  <header>
+    <a class="name" href="../" target="_blank" rel="noopener">Jahan Kazimi</a>
+    <nav aria-label="Site sections">
+      <a href="../" target="_blank" rel="noopener">Portfolio</a>
+      <a href="https://github.com/jahankazimi078/balatroagent" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+
+    <div class="titleblock">
+      <span class="meta">Project report · July 2026</span>
+      <h1>Training a Balatro agent that works in the real game</h1>
+      <p class="standfirst">I built a seed-faithful Balatro simulator in Rust, trained a 1.1M-parameter transformer with PPO, and checked every live action against the simulator before calling the project finished.</p>
+    </div>
+
+    <section>
+      <p>I wanted to build a bot that could actually play Balatro. It needed to make its own decisions, control the real game, and finish a complete run—not just win inside a training simulator.</p>
+      <p>The final policy wins <strong>71.0%</strong> of complete Red Deck runs on White Stake across roughly 8,000 held-out seeds. Four late checkpoints all scored between 70.7% and 71.1%, which gave me confidence that the result was stable. I then connected the certified checkpoint to the real game: it won a full run in 223 actions, while the lockstep validator found <strong>no unexplained state differences</strong>.</p>
+    </section>
+
+    <section>
+      <h2>Why Balatro is a difficult RL environment</h2>
+      <p><a href="https://www.playbalatro.com/" target="_blank" rel="noopener">Balatro</a>, created by LocalThunk, is a roguelike deckbuilder built around poker hands. A standard run lasts eight <strong>antes</strong>. Each ante contains a Small Blind, a Big Blind, and a Boss Blind, and every blind sets a score that must be reached with a limited number of hands and discards. Beating the ante-8 Boss Blind wins the run.</p>
+      <p>The poker hands are only the foundation. Between blinds, the player buys jokers, consumables, vouchers, and booster packs; changes cards in the deck; upgrades hand types; and decides whether to spend money or preserve it for interest. Jokers can add chips, add mult, multiply mult, retrigger cards, or change the value of later decisions. Boss Blinds introduce exceptions of their own, and skipping a blind trades an immediate reward for a tag that may pay off later.</p>
+      <p>For an agent, this creates three linked problems. The final win signal may be hundreds of decisions away. Shop inventory and card draws depend on seeded random streams. The action space also changes with the state: playing or discarding requires choosing a variable-size subset of cards, while shops add buying, selling, rerolling, opening packs, and using consumables. Training directly through the animated game would be far too slow, so I needed a faster environment that still behaved like Balatro.</p>
+    </section>
+
+    <section>
+      <h2>Scoring, scaling, and seeded randomness</h2>
+      <p>Every hand ends with the same basic calculation: final chips multiplied by final mult. The chosen poker hand supplies the starting values, scoring cards add chips, and jokers and card effects modify either side as the scoring pipeline runs. A level-1 Flush, for example, begins at 35 chips and 4 mult:</p>
+      <div class="block">
+        <div class="eq">hand score = final chips × final mult</div>
+        <p>Playing K♥&nbsp;Q♥&nbsp;9♥&nbsp;6♥&nbsp;3♥ adds 38 card chips to the Flush's base 35, producing 73 × 4 = 292 before other effects. A +4 mult joker followed by a ×1.5 mult joker raises that example to 73 × 8 × 1.5 = <strong>876</strong>. The actual simulator preserves Balatro's full effect order, including enhancements, editions, retriggers, and per-joker state.</p>
+      </div>
+      <p>The challenge is that the required score rises much faster than an early build's additive bonuses. By ante 8, a White Stake Boss Blind requires 100,000 chips. Winning consistently means assembling effects that scale together rather than relying on the poker hand alone.</p>
+
+      <figure>
+        <div class="figpanel">
+          <div class="fig-t">The exponential wall</div>
+          <div class="fig-s">base blind requirement by ante · White Stake · log scale · boss blind = 2×</div>
+          <div class="plot" id="blindplot">
+            <svg viewBox="0 0 660 240" role="img" aria-label="Line chart of base blind chip requirement by ante, log scale, rising from 300 at ante 1 to 50,000 at ante 8">
+              <line class="gridline" x1="40" y1="155" x2="620" y2="155"></line>
+              <line class="gridline" x1="40" y1="80"  x2="620" y2="80"></line>
+              <line class="axl" x1="40" y1="205" x2="620" y2="205"></line>
+              <text class="axt" x="34" y="197" text-anchor="end">300</text>
+              <text class="axt" x="34" y="158" text-anchor="end">1k</text>
+              <text class="axt" x="34" y="83"  text-anchor="end">10k</text>
+              <text class="axt" x="34" y="31"  text-anchor="end">50k</text>
+              <text class="axt" x="40"  y="222" text-anchor="middle">A1</text>
+              <text class="axt" x="120" y="222" text-anchor="middle">A2</text>
+              <text class="axt" x="200" y="222" text-anchor="middle">A3</text>
+              <text class="axt" x="280" y="222" text-anchor="middle">A4</text>
+              <text class="axt" x="360" y="222" text-anchor="middle">A5</text>
+              <text class="axt" x="440" y="222" text-anchor="middle">A6</text>
+              <text class="axt" x="520" y="222" text-anchor="middle">A7</text>
+              <text class="axt" x="600" y="222" text-anchor="middle">A8</text>
+              <polyline points="40,194.2 120,162.3 200,132.4 280,102.6 360,76.9 440,57.4 520,39.2 600,27.6"
+                        fill="none" stroke="var(--text)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
+              <g id="blindpts"></g>
+              <text class="annb" x="588" y="16" text-anchor="end">50,000 — ×167 in eight antes</text>
+            </svg>
+            <div class="tip" id="blindtip"></div>
+          </div>
+          <figcaption>White Stake base requirements rise from 300 chips at ante 1 to 50,000 at ante 8. Boss Blinds use twice the base requirement, so the final Boss Blind asks for 100,000.</figcaption>
+        </div>
+      </figure>
+
+      <p>The simulator is possible because Balatro's random choices are reproducible. Given the same run seed and the same sequence of actions, shop rolls, packs, bosses, and card draws come from named pseudorandom streams. Each stream is initialized from its name and the run seed using the game's string hash:</p>
+      <div class="block">
+        <div class="eq">num ← ( (1.1239285023 / num) · byteᵢ · π + π·i ) mod 1</div>
+        <p>This is Balatro's <code>pseudohash</code>, evaluated from the end of the string. A draw advances its named stream, rounds through a <code>%.13f</code> string conversion, combines the result with the hashed run seed, and seeds LuaJIT's Tausworthe <code>math.random</code>.</p>
+      </div>
+      <p>I ported that RNG path with the same evaluation order and IEEE-754 operations. Its output is bit-exact against vectors generated by a pinned, game-era LuaJIT build, so the simulator can reproduce the same seeded future instead of merely producing similar randomness.</p>
+    </section>
+
+    <section>
+      <h2>Building the simulator</h2>
+      <p>The training environment is a from-scratch, headless reimplementation in Rust. It covers the run loop, scoring, shops, packs, consumables, vouchers, tags, Boss Blinds, and all <strong>150 jokers</strong>. A PyO3 binding exposes it to Python as a vectorized environment, allowing thousands of runs to advance in parallel without rendering the game.</p>
+      <p>I treated the implementation as a compatibility project. Ported behaviors include source-location notes, and tests compare RNG, scoring, shop, and joker outputs with oracle vectors generated from a pinned LuaJIT build. The simulator currently has <strong>294 tests</strong>. The repository contains the original Rust implementation and generated numeric vectors, but no Balatro code or game assets.</p>
+      <p>Unit tests were only the first layer. I also built a cross-validation harness around <a href="https://github.com/coder/balatrobot" target="_blank" rel="noopener">balatrobot</a>, which exposes the real game through a local JSON-RPC API. The harness starts the simulator and Balatro on the same seed, sends each action to both, normalizes documented mod-framework quirks, and compares the complete state after every step. Across more than <strong>1,100 live-verified actions</strong>, including all eight antes, it found no unexplained divergence. More importantly, it found mistakes that isolated tests had missed:</p>
+      <ul class="dash">
+        <li><strong>Red Deck starts with four discards per round.</strong> I had applied its +1 bonus to the wrong base value, changing every episode used for training.</li>
+        <li><strong>Cards return to the front of the deck after a round.</strong> Returning them to the back changed later draw order even when the current round looked correct.</li>
+        <li><strong>Card debuffs clear as soon as the blind is defeated.</strong> My first implementation kept them active until the round transition.</li>
+        <li><strong>Mr. Bones saves the run without awarding the blind payout.</strong> The simulator originally paid the normal reward after the joker prevented a loss.</li>
+      </ul>
+      <p>The validator also isolated scoring differences caused by the Steamodded beta used to run balatrobot. Those are documented and normalized in the harness rather than copied into the simulator, whose target is the unmodified game's behavior.</p>
+    </section>
+
+    <section>
+      <h2>Training the policy</h2>
+      <p>The policy sees the game as a set of entities rather than one flat vector. Hand cards, jokers, consumables, shop slots, the current blind, and global run state each receive their own token. A roughly <strong>1.1M-parameter transformer</strong> attends across those tokens and selects an action type, then fills in only the parameters that action needs.</p>
+      <p>Card selection uses an autoregressive pointer head: it chooses one card at a time until it emits STOP. Action masks remove illegal choices before sampling, so the policy cannot buy an unaffordable item, discard with no discards left, or select a nonexistent card. I trained the model with PPO; most of the work was in deciding which states it should learn from and when:</p>
+      <ul class="dash">
+        <li><strong>Ante curriculum.</strong> Training began with runs that ended after ante 1, then moved through antes 2, 3, 5, and 8. Promotion required at least a 70% greedy win rate on held-out seeds.</li>
+        <li><strong>Snapshot starts.</strong> Some episodes began from saved mid-run states so the policy could practice late-game decisions before it could reach them consistently. The restored future was re-randomized, and the snapshot fraction eventually fell to zero so final training used only fresh runs.</li>
+        <li><strong>Reward annealing.</strong> Early training used denser progress rewards for scoring and clearing blinds. I reduced their weight to β = 0.1 so the later policy was driven mainly by the +15 reward for winning the run.</li>
+        <li><strong>Throughput work.</strong> bf16 updates over fp32 master weights, <code>torch.compile</code>, and a GPU-resident rollout buffer raised throughput from about 10,000 environment steps per second on my RTX 4070 to about 48,000 on the rented dual-RTX-5090 machine used for the main run.</li>
+      </ul>
+      <p>The main schedule ran for <strong>4 billion environment steps</strong>. A second training seed followed the same curve through 3.71 billion steps, and an in-training A/B test showed that two PPO epochs outperformed four both per step and per hour. For the final evaluation, I ran four checkpoints from 3.92 to 4.00 billion steps greedily over roughly 8,000 held-out seeds each. Their win rates ranged from 70.7% to 71.1%; the certified 4.00-billion-step checkpoint scored <strong>71.0%</strong>.</p>
+      <div class="tbl-wrap">
+        <table>
+          <tr><th>Evaluation point</th><th>Ante-8 win rate</th></tr>
+          <tr><td>Mid-training (about 2.18B steps)</td><td>64.5–68.0% across milestone evaluations</td></tr>
+          <tr><td>Late checkpoints (3.92–4.00B steps)</td><td>70.7–71.1% over ~8,000 held-out seeds each</td></tr>
+          <tr><td><strong>Certified checkpoint (4.00B steps)</strong></td><td><strong>71.0%</strong>, greedy policy</td></tr>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Taking the policy into Balatro</h2>
+      <p>A strong simulator result does not guarantee that a policy will transfer. For the final test, I ran the certified checkpoint through the same bridge used for cross-validation. The policy read the simulator's encoded state, selected an action, and sent it to the real game. Both sides advanced together, and the validator compared their complete states after every action.</p>
+      <figure>
+        <div class="figpanel img">
+          <video src="balatrodemo.mp4" poster="demo_win.webp" controls preload="none" playsinline width="1280" height="720"
+                 aria-label="Screen recording of the certified policy playing a complete Balatro run from ante 1 through the ante-8 boss blind">
+            Your browser cannot play embedded video. <a href="balatrodemo.mp4">Download the run recording (MP4, 39&nbsp;MB)</a>.
+          </video>
+        </div>
+        <figcaption>Live run PQD3RI3I, recorded end to end (10:31). The policy defeated Amber Acorn at the end of ante 8 with 156,340 chips against a 100,000-chip requirement. It completed the run in 223 actions with $99 remaining and no unexplained simulator–game divergence.</figcaption>
+      </figure>
+      <p>The policy used the full decision space: it skipped blinds for tags, chose cards to play and discard, bought and sold items, rerolled shops, and managed its money. Inference was a single forward pass, so the model added negligible delay beside the game's animations.</p>
+      <p>The run also improved the bridge itself. I found that cashing out during an animation could read a stale dollar value, and that balatrobot's use and sell commands silently did nothing outside specific game phases. I added waits and phase-aware masks for both cases. Neither issue required changing the policy or simulator.</p>
+    </section>
+
+    <section>
+      <h2>What I took away</h2>
+      <p>The model was the smallest part of the story. The difficult work was building an environment fast enough for billions of steps, precise enough to reproduce seeded runs, and observable enough to explain a mismatch when one appeared. The lockstep validator turned “the simulator seems right” into a claim I could test after every action.</p>
+      <p>There is still room to push the result: fine-tune a larger policy, add search over simulator futures, and train on harder decks and stakes. Those experiments can now start from a tested simulator, a reproducible training stack, and a policy that has already transferred to the real game.</p>
+      <p class="tags">Rust · Python · PyTorch · Reinforcement Learning · PPO</p>
+    </section>
+
+  </main>
+
+  <footer>
+    <span>© 2026 Jahan Kazimi</span>
+    <span><a href="https://github.com/jahankazimi078/balatroagent" target="_blank" rel="noopener">Source on GitHub</a></span>
+  </footer>
+
+</div>
+
+<script>
+  (function () {
+    var data = [
+      { a: 1, v: "300",    x: 40,  y: 194.2 },
+      { a: 2, v: "800",    x: 120, y: 162.3 },
+      { a: 3, v: "2,000",  x: 200, y: 132.4 },
+      { a: 4, v: "5,000",  x: 280, y: 102.6 },
+      { a: 5, v: "11,000", x: 360, y: 76.9 },
+      { a: 6, v: "20,000", x: 440, y: 57.4 },
+      { a: 7, v: "35,000", x: 520, y: 39.2 },
+      { a: 8, v: "50,000", x: 600, y: 27.6 }
+    ];
+    var svgNS = "http://www.w3.org/2000/svg";
+    var g = document.getElementById("blindpts");
+    var plot = document.getElementById("blindplot");
+    var tip = document.getElementById("blindtip");
+    var svg = plot.querySelector("svg");
+    data.forEach(function (d, i) {
+      var dot = document.createElementNS(svgNS, "circle");
+      dot.setAttribute("cx", d.x); dot.setAttribute("cy", d.y); dot.setAttribute("r", i === data.length - 1 ? 4.5 : 3);
+      dot.setAttribute("fill", i === data.length - 1 ? "var(--text)" : "var(--panel)");
+      dot.setAttribute("stroke", "var(--text)"); dot.setAttribute("stroke-width", "2");
+      var hit = document.createElementNS(svgNS, "circle");
+      hit.setAttribute("cx", d.x); hit.setAttribute("cy", d.y); hit.setAttribute("r", 14);
+      hit.setAttribute("fill", "transparent"); hit.style.cursor = "default";
+      hit.addEventListener("mouseenter", function () {
+        var box = plot.getBoundingClientRect();
+        var sbox = svg.getBoundingClientRect();
+        var sx = sbox.width / 660, sy = sbox.height / 240;
+        tip.textContent = "Ante " + d.a + " · base " + d.v + " · boss " + (d.a === 8 ? "100,000" : "2×");
+        tip.style.left = (sbox.left - box.left + d.x * sx) + "px";
+        tip.style.top = (sbox.top - box.top + d.y * sy) + "px";
+        tip.classList.add("on");
+      });
+      hit.addEventListener("mouseleave", function () { tip.classList.remove("on"); });
+      g.appendChild(dot); g.appendChild(hit);
+    });
+  })();
+</script>
+
+</body>
+</html>
